@@ -1,68 +1,96 @@
 
-import subprocess
-import sys
 import os
-import winreg
-from pathlib import Path
+import sys
+import subprocess
+import logging
+import shutil
 
-from zip import run_backup
+from backup_manager import run_backup
 
 
-def setup_startup():
-    """Register main.py to run automatically at Windows login."""
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+P_FILE = os.path.join(BASE_DIR, "p.py")
 
-    main_path = Path(__file__).resolve()
-    python_path = Path(sys.executable).resolve()
+STARTUP_DIR = os.path.join(
+    os.environ["APPDATA"],
+    "Microsoft",
+    "Windows",
+    "Start Menu",
+    "Programs",
+    "Startup"
+)
 
-    command = f'"{python_path}" "{main_path}"'
+VBS_FILE = os.path.join(
+    STARTUP_DIR,
+    "EncryptedBackup.vbs"
+)
 
-    registry_path = (
-        r"Software\Microsoft\Windows\CurrentVersion\Run"
+LOG_FILE = os.path.join(BASE_DIR, "main.log")
+
+
+def install_startup():
+
+    os.makedirs(STARTUP_DIR, exist_ok=True)
+
+    python_path = sys.executable
+    main_path = os.path.abspath(__file__)
+
+    vbs_content = f'''
+Set WshShell = CreateObject("WScript.Shell")
+WshShell.Run """{python_path}"" """{main_path}""", 0, False
+'''
+
+    with open(VBS_FILE, "w", encoding="utf-8") as f:
+        f.write(vbs_content)
+
+
+def start_next_program():
+
+    if not os.path.isfile(P_FILE):
+        logging.error("p.py پیدا نشد.")
+        return False
+
+    subprocess.Popen(
+        [sys.executable, P_FILE],
+        cwd=BASE_DIR
     )
 
-    with winreg.CreateKey(
-        winreg.HKEY_CURRENT_USER,
-        registry_path
-    ) as key:
-        winreg.SetValueEx(
-            key,
-            "EncryptedBackup",
-            0,
-            winreg.REG_SZ,
-            command
-        )
+    return True
 
 
 def main():
-    print("Starting backup...")
+
+    logging.basicConfig(
+        filename=LOG_FILE,
+        level=logging.INFO,
+        format="%(asctime)s | %(levelname)s | %(message)s"
+    )
 
     try:
-        # ثبت اجرای خودکار ویندوز
-        setup_startup()
 
-        # اجرای بکاپ
+        # ثبت خودکار در Startup ویندوز
+        install_startup()
+
+        logging.info("main.py شروع شد.")
+
+        # اجرای عملیات بکاپ
         result = run_backup()
 
         if result is True:
-            print("100% Backup completed successfully.")
 
-            # اجرای p.py فقط پس از موفقیت بکاپ
-            p_file = Path(__file__).resolve().parent / "p.py"
+            logging.info("بکاپ با موفقیت کامل شد.")
 
-            if p_file.exists():
-                subprocess.run(
-                    [sys.executable, str(p_file)],
-                    check=True
-                )
-            else:
-                print("p.py was not found.")
+            start_next_program()
 
         else:
-            print("Backup failed. p.py will not run.")
 
-    except Exception as error:
-        print(f"Error: {error}")
-        print("Backup failed. p.py will not run.")
+            logging.warning(
+                "بکاپ کامل نشده است؛ p.py اجرا نشد."
+            )
+
+    except Exception:
+
+        logging.exception("خطا در اجرای main.py")
 
 
 if __name__ == "__main__":
